@@ -1,0 +1,41 @@
+{
+  "embedding_model_name": "paraphrase-multilingual-MiniLM-L12-v2",
+  "input_dim": 412,
+  "cat_cols": [
+    "language",
+    "url",
+    "primary_theme",
+    "main_emotion"
+  ],
+  "num_cols": [
+    "sentiment",
+    "sentiment_abs",
+    "hashtag_count",
+    "link_count",
+    "mention_count",
+    "text_len",
+    "word_count",
+    "unique_word_ratio",
+    "uppercase_ratio",
+    "digit_ratio",
+    "non_alpha_ratio",
+    "hashtag_density",
+    "link_density",
+    "mention_density",
+    "exclamation_count",
+    "question_count",
+    "punctuation_intensity",
+    "is_night_post",
+    "text_duplicate_log",
+    "author_post_frequency_log",
+    "platform_frequency",
+    "language_frequency",
+    "theme_frequency",
+    "hour_frequency"
+  ],
+  "sample_size": 150000,
+  "epochs": 14,
+  "model_type": "multilingual_sentence_transformer_autoencoder",
+  "uses_structural_risk": true,
+  "uses_network_features": true
+}

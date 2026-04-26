@@ -1,0 +1,77 @@
+========== SOSYAL MEDYA VERİ SETİ ÖN BAKIŞ (EDA) ==========
+Toplam Satır (Örneklem): 100000
+Sütun Sayısı: 9
+
+--- SÜTUNLAR VE VERİ TİPLERİ ---
+<class 'pandas.core.frame.DataFrame'>
+RangeIndex: 100000 entries, 0 to 99999
+Data columns (total 9 columns):
+ #   Column            Non-Null Count   Dtype  
+---  ------            --------------   -----  
+ 0   original_text     100000 non-null  object 
+ 1   english_keywords  100000 non-null  object 
+ 2   sentiment         100000 non-null  float64
+ 3   main_emotion      100000 non-null  object 
+ 4   primary_theme     100000 non-null  object 
+ 5   language          100000 non-null  object 
+ 6   url               100000 non-null  object 
+ 7   author_hash       100000 non-null  object 
+ 8   date              100000 non-null  object 
+dtypes: float64(1), object(8)
+memory usage: 6.9+ MB
+
+--- EKSİK VERİLER (NULL DEĞERLER) ---
+original_text       0
+english_keywords    0
+sentiment           0
+main_emotion        0
+primary_theme       0
+language            0
+url                 0
+author_hash         0
+date                0
+
+--- SAYISAL VERİ İSTATİSTİKLERİ (SENTIMENT VB.) ---
+           sentiment
+count  100000.000000
+mean        0.022815
+std         0.414166
+min        -0.960000
+25%        -0.270000
+50%         0.030000
+75%         0.300000
+max         0.980000
+
+--- KATEGORİK SÜTUNLAR İÇİN EN ÇOK TEKRAR EDENLER (TOP 5) ---
+
+[language] Sütunu:
+language
+en    75212
+es     5582
+fr     3849
+ja     2926
+pt     2453
+
+[url] Sütunu:
+url
+x.com              57383
+www.reddit.com     16818
+bsky.app           11506
+reddit.com          9297
+www.youtube.com     3132
+
+[main_emotion] Sütunu:
+main_emotion
+neutral       62625
+curiosity      4899
+admiration     4845
+approval       3941
+annoyance      2705
+
+[primary_theme] Sütunu:
+primary_theme
+Entertainment    17247
+Politics         15037
+People           13573
+Technology       11897
+Sports            7324

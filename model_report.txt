@@ -1,0 +1,77 @@
+MULTILINGUAL ANOMALI MODEL RAPORU
+=============================================
+
+Not: Veri setinde gerçek bot/insan etiketi olmadığı için klasik accuracy hesaplanamaz.
+Bu rapor gözetimsiz multilingual anomaly modelinin skor dağılımını ve risk kümelerini gösterir.
+
+Okunan satır: 50,000
+Yüksek riskli içerik: 1,660 (3.32%)
+Orta riskli içerik: 5,214 (10.43%)
+Düşük riskli içerik: 43,126 (86.25%)
+
+Organiklik skoru yüzdelikleri:
+- q00: 2.25
+- q05: 34.58
+- q10: 47.00
+- q25: 67.14
+- q50: 78.53
+- q75: 83.27
+- q90: 85.90
+- q95: 87.19
+- q100: 95.28
+
+Yüksek riskli içeriklerde ilk platformlar:
+- x.com: 1,027
+- bsky.app: 244
+- reddit.com: 172
+- www.reddit.com: 103
+- www.youtube.com: 55
+- www.threads.net: 13
+- mastodon.social: 12
+- protathlima.cyprustimes.com: 5
+- www.jeuxvideo.com: 5
+- pubeurope.com: 3
+
+Yüksek riskli içeriklerde ilk diller:
+- en: 1,199
+- ja: 101
+- es: 97
+- fr: 56
+- pt: 30
+- de: 27
+- ar: 26
+- ru: 18
+- it: 17
+- hi: 17
+
+Yüksek riskli içeriklerde ilk temalar:
+- Cryptocurrency: 305
+- Technology: 290
+- Entertainment: 289
+- Politics: 124
+- Social: 103
+- People: 83
+- Health: 67
+- Sports: 65
+- Science: 60
+- : 59
+
+En riskli 10 örnek:
+- risk=97.75 org=2.25 | platform=reddit.com lang=en theme=Technology | model=0.9700 structural=1.0000 | metin=#####&amp;#009;######&amp;#009; ####&amp;#009; [Laelia, the Blade Reforged](https://cards.scryfall.io/normal/front/a/f/afeb2fe4-f0ef-4366-a568-c36b538f0196.jpg?1717013677) - [(G)](
+- risk=96.50 org=3.50 | platform=reddit.com lang=en theme=Technology | model=0.9700 structural=0.9500 | metin=https://open.spotify.com/track/3i09Hn9zlYX3wlwopzrt5X?si=i-o5qat8RjeWAPbMbw5IfQ&amp;context=spotify%3Aalbum%3A2DrNn7EqOF9emkRkAqCCoz
+- risk=94.75 org=5.25 | platform=x.com lang=en theme=Technology | model=0.9700 structural=0.8800 | metin=#phishing ALERT https://debank-connects[.]pages[.]dev https://urlscan.io/result/40442307-9846-4b2a-a043-ff16a0a7cc2e/…  #ScamAlert #ScamAlert #NFTCommunity @CloudflareHelp  @blowfi
+- risk=94.52 org=5.48 | platform=x.com lang=en theme=Social | model=0.9372 structural=0.9693 | metin=Your video is ready! Download it from here: https://tweethelperbot.com/download_video.php?url=https://video.twimg.com/ext_tw_video/1858823855344644096/pu/vid/avc1/720x1280/lAHdMvQe
+- risk=93.76 org=6.24 | platform=x.com lang=en theme=Technology | model=0.9700 structural=0.8405 | metin=@LaFemmRoi_web3  @joyweb3x  @NjNwe1  @clarkson26865
+- risk=93.14 org=6.86 | platform=x.com lang=ja theme=Investing | model=0.9700 structural=0.8154 | metin=#USDJPY #ドル円 #GBPJPY #ポンド円 #XAUUSD #GOLD    https://t.me/+hOyWpPxDEcxiZDE0…  (Free) FOREX & GOLD SIGNALS JOIN ON TELEGRAM  https://t.me/+hOyWpPxDEcxiZDE0…
+- risk=93.14 org=6.86 | platform=x.com lang=ja theme=Investing | model=0.9700 structural=0.8154 | metin=#USDJPY #ドル円 #GBPJPY #ポンド円 #XAUUSD #GOLD    https://t.me/+hOyWpPxDEcxiZDE0…  (Free) FOREX & GOLD SIGNALS JOIN ON TELEGRAM  https://t.me/+hOyWpPxDEcxiZDE0…
+- risk=93.14 org=6.86 | platform=x.com lang=ja theme=Investing | model=0.9700 structural=0.8154 | metin=#USDJPY #ドル円 #GBPJPY #ポンド円 #XAUUSD #GOLD    https://t.me/+hOyWpPxDEcxiZDE0…  (Free) FOREX & GOLD SIGNALS JOIN ON TELEGRAM  https://t.me/+hOyWpPxDEcxiZDE0…
+- risk=93.14 org=6.86 | platform=x.com lang=ja theme=Investing | model=0.9700 structural=0.8154 | metin=#USDJPY #ドル円 #GBPJPY #ポンド円 #XAUUSD #GOLD    https://t.me/+hOyWpPxDEcxiZDE0…  (Free) FOREX & GOLD SIGNALS JOIN ON TELEGRAM  https://t.me/+hOyWpPxDEcxiZDE0…
+- risk=93.14 org=6.86 | platform=x.com lang=ja theme=Investing | model=0.9700 structural=0.8154 | metin=#USDJPY #ドル円 #GBPJPY #ポンド円 #XAUUSD #GOLD    https://t.me/+hOyWpPxDEcxiZDE0…  (Free) FOREX & GOLD SIGNALS JOIN ON TELEGRAM  https://t.me/+hOyWpPxDEcxiZDE0…
+
+Calibration bucket dağılımı:
+- q00-q50 / normal bölge: 23,896
+- q50-q75 / düşük sıra dışılık: 13,316
+- q75-q90 / orta sıra dışılık: 7,804
+- q90-q95 / yüksek sıra dışılık: 2,421
+- q95-q99 / çok yüksek sıra dışılık: 2,015
+- q99+ / ekstrem anomali: 548

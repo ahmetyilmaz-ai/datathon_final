@@ -1,0 +1,35 @@
+name: datathon_gpu_env
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  
+  # Veri işleme kütüphaneleri
+  - pandas
+  - polars
+  - pyarrow
+  - numpy
+  
+  # Makine Öğrenmesi & Derin Öğrenme
+  - scikit-learn
+  - joblib
+  
+  # GPU destekli PyTorch ve CUDA toolkit
+  - pytorch
+  - torchvision
+  - torchaudio
+  - pytorch-cuda=12.1
+  
+  # Görselleştirme
+  - matplotlib
+  - seaborn
+  
+  # Pip üzerinden kurulması gereken veya conda'da olmayan kütüphaneler
+  - pip:
+    - sentence-transformers
+    - category_encoders
+    - streamlit

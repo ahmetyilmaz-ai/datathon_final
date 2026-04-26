@@ -1,0 +1,29 @@
+# GPU Destekli requirements.txt
+# Bu dosyayı pip ile kurmak için aşağıdaki komutu kullanabilirsiniz:
+# pip install -r requirements.txt
+
+# PyTorch GPU versiyonunu kurmak için ekstra index URL'si ekliyoruz
+# CUDA 11.8 veya 12.1 destekli sürümler için varsayılan pip url'si (Windows & Linux için)
+--extra-index-url https://download.pytorch.org/whl/cu121
+
+# Veri işleme kütüphaneleri
+pandas
+polars
+pyarrow
+numpy
+
+# Makine Öğrenmesi & Derin Öğrenme
+scikit-learn
+category_encoders
+joblib
+
+# PyTorch ve Transformer modelleri
+torch
+sentence-transformers
+
+# Görselleştirme
+matplotlib
+seaborn
+
+# Web Uygulaması / Arayüz
+streamlit
