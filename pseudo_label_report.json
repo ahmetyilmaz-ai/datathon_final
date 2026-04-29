@@ -1,0 +1,52 @@
+{
+  "raw_rows": 600000,
+  "usable_rows_before_balance": 266684,
+  "output_rows": 264295,
+  "label_counts": {
+    "0": 250000,
+    "1": 14295
+  },
+  "thresholds": {
+    "dup_q95": 2.0,
+    "dup_q99": 14.0,
+    "author_q90": 204357.0,
+    "author_q97": 204357.0,
+    "link_density_q97": 0.08,
+    "mention_density_q97": 0.12,
+    "hashtag_q97": 4.0,
+    "rapid_ratio_q95": 0.6,
+    "punctuation_q97": 0.5,
+    "short_word_limit": 5.0
+  },
+  "num_cols": [
+    "sentiment",
+    "sentiment_abs",
+    "hashtag_count",
+    "link_count",
+    "mention_count",
+    "text_len",
+    "word_count",
+    "unique_word_ratio",
+    "uppercase_ratio",
+    "digit_ratio",
+    "non_alpha_ratio",
+    "hashtag_density",
+    "link_density",
+    "mention_density",
+    "exclamation_count",
+    "question_count",
+    "punctuation_intensity",
+    "is_night_post",
+    "time_since_last_post_log",
+    "is_rapid_repeat_post",
+    "author_median_gap_log",
+    "author_gap_cv",
+    "author_rapid_post_ratio",
+    "text_duplicate_log",
+    "author_post_frequency_log",
+    "platform_frequency",
+    "language_frequency",
+    "theme_frequency",
+    "hour_frequency"
+  ]
+}

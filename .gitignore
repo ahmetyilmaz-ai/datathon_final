@@ -1,4 +1,11 @@
-# Large data files
+# Large data and model artifacts
+*.parquet
+*.pt
+*.pth
+*.safetensors
+*.pkl
+xlmroberta_manipulation_model/
+xlmroberta_manipulation_model_FINAL/
 datathonFINAL.parquet
 
 # Python
@@ -15,6 +22,8 @@ ENV/
 
 # Logs
 *.log
+streamlit.out.log
+streamlit.err.log
 
 # Local environment files
 .env

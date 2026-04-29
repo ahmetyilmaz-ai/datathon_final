@@ -1,19 +1,27 @@
 # dashboard_generator.py
 # -*- coding: utf-8 -*-
 
+"""
+Dashboard üretici.
+
+Bu sürüm XLM-RoBERTa inference pipeline'ını kullanır ve eski autoencoder
+kolonlarına zorunlu bağımlı değildir. Grafikler + CSV + opsiyonel rapor üretir.
+"""
+
 import os
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import pandas as pd
 import pyarrow.parquet as pq
-import matplotlib.pyplot as plt
 import seaborn as sns
 
-from inference import score_dataframe
+from inference_xlmroberta import score_dataframe
 
 
 DATA_PATH = "datathonFINAL.parquet"
 SAMPLE_SIZE = 50_000
+INFERENCE_BATCH_SIZE = 16
 
 OUTPUT_PLATFORM = "manipulasyon_platformlari.png"
 OUTPUT_LANGUAGE = "manipulasyon_diller.png"
@@ -36,8 +44,7 @@ def save_platform_chart(scored):
     risky = scored[scored["risk_score_pct"] >= 70].copy()
 
     plt.figure(figsize=(10, 6))
-
-    if len(risky) == 0:
+    if len(risky) == 0 or "url" not in risky.columns:
         plt.text(0.5, 0.5, "Yüksek riskli içerik bulunamadı.", ha="center", va="center")
         plt.axis("off")
     else:
@@ -64,8 +71,7 @@ def save_language_chart(scored):
     risky = scored[scored["risk_score_pct"] >= 70].copy()
 
     plt.figure(figsize=(10, 6))
-
-    if len(risky) == 0:
+    if len(risky) == 0 or "language" not in risky.columns:
         plt.text(0.5, 0.5, "Yüksek riskli içerik bulunamadı.", ha="center", va="center")
         plt.axis("off")
     else:
@@ -166,22 +172,27 @@ def build_report(scored):
     )
 
     lines = [
-        "MULTILINGUAL ANOMALI MODEL RAPORU",
-        "=" * 45,
+        "MULTILINGUAL MANIPÜLASYON / ANOMALİ MODEL RAPORU",
+        "=" * 55,
         "",
-        "Not: Veri setinde gerçek bot/insan etiketi olmadığı için klasik accuracy hesaplanamaz.",
-        "Bu rapor gözetimsiz multilingual anomaly modelinin skor dağılımını ve risk kümelerini gösterir.",
+        "Not: Veri setinde gerçek bot/insan etiketi olmadığı için klasik accuracy iddiası yapılmaz.",
+        "Bu rapor XLM-RoBERTa classifier + davranışsal/yapısal risk katmanının skor dağılımını gösterir.",
         "",
         f"Okunan satır: {total:,}",
-        f"Yüksek riskli içerik: {high_risk:,} ({high_risk / total * 100:.2f}%)",
-        f"Orta riskli içerik: {mid_risk:,} ({mid_risk / total * 100:.2f}%)",
-        f"Düşük riskli içerik: {low_risk:,} ({low_risk / total * 100:.2f}%)",
+        f"Yüksek riskli içerik: {high_risk:,} ({high_risk / max(total, 1) * 100:.2f}%)",
+        f"Orta riskli içerik: {mid_risk:,} ({mid_risk / max(total, 1) * 100:.2f}%)",
+        f"Düşük riskli içerik: {low_risk:,} ({low_risk / max(total, 1) * 100:.2f}%)",
         "",
         "Organiklik skoru yüzdelikleri:",
     ]
 
     for q, value in quantiles.items():
         lines.append(f"- q{int(q * 100):02d}: {value:.2f}")
+
+    lines.extend(["", "Risk seviyesi dağılımı:"])
+    if "risk_level" in scored.columns:
+        for level, count in scored["risk_level"].value_counts().items():
+            lines.append(f"- {level}: {count:,}")
 
     risky = scored[scored["risk_score_pct"] >= 70].copy()
 
@@ -206,21 +217,28 @@ def build_report(scored):
     else:
         lines.append("- Yüksek riskli veri bulunamadı.")
 
+    lines.extend(["", "Classifier / yapısal skor özeti:"])
+    if "model_risk_score" in scored.columns:
+        lines.append(f"- Ortalama transformer risk: {scored['model_risk_score'].mean() * 100:.2f}")
+    if "structural_risk_score" in scored.columns:
+        lines.append(f"- Ortalama yapısal risk: {scored['structural_risk_score'].mean() * 100:.2f}")
+    lines.append(f"- Ortalama final risk: {scored['risk_score_pct'].mean():.2f}")
+    lines.append(f"- Medyan final risk: {scored['risk_score_pct'].median():.2f}")
+    lines.append(f"- Maksimum final risk: {scored['risk_score_pct'].max():.2f}")
+
     lines.extend(["", "En riskli 10 örnek:"])
     top_risky = scored.sort_values("risk_score_pct", ascending=False).head(10)
 
     for _, row in top_risky.iterrows():
         text = str(row.get("original_text", "") or "").replace("\n", " ")[:180]
         lines.append(
-            f"- risk={row['risk_score_pct']:.2f} org={row['organic_score_pct']:.2f} "
+            f"- risk={row.get('risk_score_pct', 0):.2f} "
+            f"org={row.get('organic_score_pct', 0):.2f} "
             f"| platform={row.get('url')} lang={row.get('language')} theme={row.get('primary_theme')} "
-            f"| model={row.get('model_anomaly_score', 0):.4f} structural={row.get('structural_risk_score', 0):.4f} "
+            f"| model={row.get('model_risk_score', row.get('model_anomaly_score', 0)):.4f} "
+            f"structural={row.get('structural_risk_score', 0):.4f} "
             f"| metin={text}"
         )
-
-    lines.extend(["", "Calibration bucket dağılımı:"])
-    for bucket, count in scored["calibration_bucket"].value_counts().head(10).items():
-        lines.append(f"- {bucket}: {count:,}")
 
     return "\n".join(lines) + "\n"
 
@@ -231,11 +249,11 @@ def save_outputs(scored):
         "decision",
         "organic_score_pct",
         "risk_score_pct",
+        "model_risk_score",
         "model_anomaly_score",
         "structural_risk_score",
         "final_anomaly_score",
-        "calibration_bucket",
-        "reconstruction_error",
+        "structural_reasons",
         "url",
         "language",
         "primary_theme",
@@ -251,6 +269,9 @@ def save_outputs(scored):
         "non_alpha_ratio",
         "text_duplicate_count",
         "author_post_frequency",
+        "time_since_last_post_sec",
+        "is_rapid_repeat_post",
+        "author_rapid_post_ratio",
         "author_hash",
         "date",
         "original_text",
@@ -258,13 +279,15 @@ def save_outputs(scored):
     ]
 
     existing_cols = [col for col in selected_cols if col in scored.columns]
-
     scored[existing_cols].to_csv(OUTPUT_CSV, index=False, encoding="utf-8-sig")
     print(f"> CSV oluşturuldu: {OUTPUT_CSV}")
 
-    report = build_report(scored)
-    Path(OUTPUT_REPORT).write_text(report, encoding="utf-8")
-    print(f"> Rapor oluşturuldu: {OUTPUT_REPORT}")
+    try:
+        report = build_report(scored)
+        Path(OUTPUT_REPORT).write_text(report, encoding="utf-8")
+        print(f"> Rapor oluşturuldu: {OUTPUT_REPORT}")
+    except Exception as exc:
+        print(f"> Rapor oluşturulamadı ama grafikler/CSV hazır. Hata: {exc}")
 
 
 def main():
@@ -277,14 +300,17 @@ def main():
     df = read_sample(DATA_PATH, SAMPLE_SIZE)
 
     print("Yeni multilingual model ile skorlanıyor...")
-    scored = score_dataframe(df, include_reasons=False, embedding_batch_size=128)
+    scored = score_dataframe(
+        df,
+        include_reasons=False,
+        inference_batch_size=INFERENCE_BATCH_SIZE,
+    )
 
     print("Grafikler oluşturuluyor...")
     save_platform_chart(scored)
     save_language_chart(scored)
     save_score_distribution(scored)
     save_author_chart(scored)
-
     save_outputs(scored)
 
     print("Tüm dashboard çıktıları hazır.")

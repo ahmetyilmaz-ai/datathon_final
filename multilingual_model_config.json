@@ -1,6 +1,6 @@
 {
   "embedding_model_name": "paraphrase-multilingual-MiniLM-L12-v2",
-  "input_dim": 412,
+  "input_dim": 417,
   "cat_cols": [
     "language",
     "url",
@@ -26,6 +26,11 @@
     "question_count",
     "punctuation_intensity",
     "is_night_post",
+    "time_since_last_post_log",
+    "is_rapid_repeat_post",
+    "author_median_gap_log",
+    "author_gap_cv",
+    "author_rapid_post_ratio",
     "text_duplicate_log",
     "author_post_frequency_log",
     "platform_frequency",
@@ -33,9 +38,12 @@
     "theme_frequency",
     "hour_frequency"
   ],
-  "sample_size": 150000,
+  "sample_size": 300000,
   "epochs": 14,
   "model_type": "multilingual_sentence_transformer_autoencoder",
   "uses_structural_risk": true,
-  "uses_network_features": true
+  "uses_author_timing_features": true,
+  "uses_latent_isolation_forest": true,
+  "latent_if_contamination": 0.035,
+  "latent_dim": 20
 }

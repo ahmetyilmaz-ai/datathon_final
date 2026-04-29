@@ -1,0 +1,12 @@
+{
+  "base_input": "pseudo_train.parquet",
+  "output": "pseudo_train_v2.parquet",
+  "base_rows_used": 54295,
+  "synthetic_rows_used": 50000,
+  "total_rows": 104295,
+  "label_counts": {
+    "0": 65000,
+    "1": 39295
+  },
+  "note": "v2 contains generalized hard positives and hard negatives for manipulation-risk fine-tuning."
+}

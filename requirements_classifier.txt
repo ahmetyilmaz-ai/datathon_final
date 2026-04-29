@@ -1,0 +1,10 @@
+torch
+transformers
+sentencepiece
+accelerate
+scikit-learn
+pandas
+polars
+pyarrow
+joblib
+streamlit

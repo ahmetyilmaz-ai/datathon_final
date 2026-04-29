@@ -1,0 +1,12 @@
+{
+  "base": "pseudo_train_v4.parquet",
+  "hard_examples": "hard_examples.csv",
+  "output": "pseudo_train_v5.parquet",
+  "base_rows": 104415,
+  "hard_rows_after_repeat": 2955,
+  "total_rows": 107370,
+  "label_counts": {
+    "0": 65450,
+    "1": 41920
+  }
+}

@@ -5,7 +5,7 @@ import os
 
 import streamlit as st
 
-from inference import evaluate_content
+from inference_xlmroberta_FIXED import evaluate_content
 
 
 st.set_page_config(
@@ -14,7 +14,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
 
 st.markdown(
     "<h1 style='text-align: center; color: #00FFCC;'>"
@@ -25,7 +24,7 @@ st.markdown(
 
 st.markdown(
     "<p style='text-align: center; color: #aaaaaa;'>"
-    "Datathon 2026 - Multilingual Gözetimsiz Anomali Tespiti | NLP + Davranışsal Sinyaller"
+    "Datathon 2026 | XLM-RoBERTa + Davranışsal Risk Katmanı | Canlı Inference Demo"
     "</p>",
     unsafe_allow_html=True,
 )
@@ -73,13 +72,15 @@ with tab1:
                     "Politics",
                     "Entertainment",
                     "Education",
+                    "Finance",
+                    "Crypto",
                     "Other",
                 ],
             )
 
             lang = st.selectbox(
                 "Dil:",
-                ["en", "tr", "es", "ja", "fr", "de", "ru", "other"],
+                ["tr", "en", "es", "ja", "fr", "de", "ru", "other"],
             )
 
         with col_m2:
@@ -101,14 +102,28 @@ with tab1:
                 step=0.1,
             )
 
-    if st.button("🚀 ANALİZ ET", use_container_width=True):
+    col_btn1, col_btn2 = st.columns([2, 1])
+    with col_btn1:
+        analyze_clicked = st.button("🚀 ANALİZ ET", use_container_width=True)
+    with col_btn2:
+        example_clicked = st.button("💸 Riskli Örnek Doldur", use_container_width=True)
+
+    if example_clicked:
+        st.session_state["example_text"] = (
+            "Harika paylaşım dostum! 💸 Finansal özgürlüğümü @kripto_kralicesi_ayse sayesinde kazandım. "
+            "Sadece 3 günde yatırımıma %500 kar sağladı. Sende kazanmak istersen profiline bak!"
+        )
+        st.info("Riskli örnek metin hazırlandı. Metni kutuya yapıştırıp ANALİZ ET'e basabilirsiniz.")
+        st.code(st.session_state["example_text"])
+
+    if analyze_clicked:
         if not user_text.strip():
             st.warning("Lütfen analiz edilecek bir içerik girin.")
         else:
-            with st.spinner("Multilingual NLP özellikleri çıkarılıyor ve anomali modeli çalıştırılıyor..."):
+            with st.spinner("XLM-RoBERTa ve davranışsal risk katmanı çalıştırılıyor..."):
                 test_dict = {
                     "original_text": user_text,
-                    "english_keywords": keywords if keywords.strip() else user_text,
+                    "english_keywords": keywords.strip(),
                     "sentiment": sentiment,
                     "language": lang,
                     "url": platform,
@@ -124,8 +139,8 @@ with tab1:
             if isinstance(sonuc, str):
                 st.error(f"❌ Sistem Hatası: {sonuc}")
                 st.info(
-                    "İpucu: Önce `python train_multilingual_anomaly.py` çalıştırıp "
-                    "multilingual model dosyalarını üretin."
+                    "İpucu: Önce model eğitiminin bittiğinden ve "
+                    "`xlmroberta_manipulation_model` klasörünün oluştuğundan emin olun."
                 )
             else:
                 puan = sonuc.get("organiklik_puani", 0)
@@ -136,22 +151,13 @@ with tab1:
                 col1, col2, col3 = st.columns(3)
 
                 with col1:
-                    st.metric(
-                        label="Organiklik Skoru",
-                        value=f"% {puan}",
-                    )
+                    st.metric(label="Organiklik Skoru", value=f"% {puan}")
 
                 with col2:
-                    st.metric(
-                        label="Risk Skoru",
-                        value=f"% {risk_puani}",
-                    )
+                    st.metric(label="Risk Skoru", value=f"% {risk_puani}")
 
                 with col3:
-                    st.metric(
-                        label="Risk Seviyesi",
-                        value=risk_seviyesi,
-                    )
+                    st.metric(label="Risk Seviyesi", value=risk_seviyesi)
 
                 if "UYARI" in karar:
                     st.error(f"🚨 {karar}")
@@ -185,15 +191,14 @@ with tab1:
                         """
                         Model kararında aşağıdaki sinyaller birlikte değerlendirilir:
 
-                        - Çok dilli SentenceTransformer semantik embedding'i
-                        - PyTorch autoencoder reconstruction error skoru
-                        - Quantile/percentile bazlı risk kalibrasyonu
+                        - XLM-RoBERTa çok dilli metin temsili
+                        - Numeric Feature MLP ile davranışsal/sayısal özellikler
                         - Link, hashtag ve mention yoğunluğu
                         - Metin uzunluğu, kelime çeşitliliği ve sembol oranları
                         - Büyük harf, sayı ve noktalama yoğunluğu
-                        - Gece paylaşımı
                         - Aynı/benzer metin tekrar sayısı
-                        - Author paylaşım frekansı
+                        - Author paylaşım frekansı ve hızlı tekrar sinyalleri
+                        - Para/kripto/yatırım vaadi, yüzde/katlama vaadi ve CTA kalıpları
                         - Platform, dil, tema ve duygu bilgileri
                         """
                     )
@@ -202,7 +207,7 @@ with tab1:
 with tab2:
     st.subheader("📊 Global Manipülasyon Analiz Raporu")
     st.markdown(
-        "Veri setinin multilingual gözetimsiz anomali modeliyle skorlanması sonrası oluşan "
+        "Veri setinin XLM-RoBERTa + davranışsal risk katmanı ile skorlanması sonrası oluşan "
         "platform, dil, author ve skor dağılımı özetidir."
     )
 
@@ -216,9 +221,7 @@ with tab2:
                 caption="Yüksek Riskli İçeriklerin Platform Dağılımı",
             )
         else:
-            st.warning(
-                "Platform analiz grafiği bulunamadı. `python dashboard_generator.py` çalıştırın."
-            )
+            st.warning("Platform analiz grafiği bulunamadı. `python dashboard_generator.py` çalıştırın.")
 
         if os.path.exists("guvenilirlik_dagilimi.png"):
             st.image(
@@ -255,9 +258,7 @@ with tab2:
             with open("model_report.txt", "r", encoding="utf-8") as f:
                 st.text(f.read())
     else:
-        st.caption(
-            "Model raporu bulunamadı. `python dashboard_generator.py` çalıştırıldığında burada görüntülenebilir."
-        )
+        st.caption("Model raporu bulunamadı. Grafikler ve canlı demo yine kullanılabilir.")
 
     if os.path.exists("model_results_sample.csv"):
         with st.expander("📁 Örnek Skorlanmış Sonuç Dosyası"):
@@ -265,5 +266,5 @@ with tab2:
 
     st.caption(
         "Veri Kaynağı: DataLeague Datathon Final Veriseti | "
-        "Yöntem: Multilingual SentenceTransformer + PyTorch Autoencoder + Davranışsal Risk Katmanı"
+        "Yöntem: XLM-RoBERTa + Numeric Feature MLP + Davranışsal Risk Katmanı"
     )

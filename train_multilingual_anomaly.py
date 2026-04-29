@@ -14,6 +14,7 @@ import torch.optim as optim
 
 from torch.utils.data import DataLoader, TensorDataset
 from sentence_transformers import SentenceTransformer
+from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
 import category_encoders as ce
 
@@ -26,16 +27,20 @@ NUM_SCALER_PATH = "multilingual_num_scaler.pkl"
 CALIBRATION_PATH = "multilingual_score_calibration.json"
 MODEL_CONFIG_PATH = "multilingual_model_config.json"
 FEATURE_STATS_PATH = "multilingual_feature_stats.pkl"
+LATENT_ISOLATION_FOREST_PATH = "multilingual_latent_isolation_forest.pkl"
+LATENT_SCALER_PATH = "multilingual_latent_scaler.pkl"
+LATENT_CALIBRATION_PATH = "multilingual_latent_calibration.json"
 
 EMBEDDING_MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
 
-SAMPLE_SIZE = 150_000
+SAMPLE_SIZE = 300_000
 CANDIDATE_MULTIPLIER = 3
 BATCH_SIZE_EMBEDDING = 256
 BATCH_SIZE_TRAIN = 512
 EPOCHS = 14
 LEARNING_RATE = 1e-3
 RANDOM_STATE = 42
+LATENT_IF_CONTAMINATION = 0.035
 
 
 CAT_COLS = [
@@ -70,6 +75,11 @@ NUM_COLS = [
     "punctuation_intensity",
 
     "is_night_post",
+    "time_since_last_post_log",
+    "is_rapid_repeat_post",
+    "author_median_gap_log",
+    "author_gap_cv",
+    "author_rapid_post_ratio",
 
     "text_duplicate_log",
     "author_post_frequency_log",
@@ -252,6 +262,105 @@ def build_frequency_map(series, normalize=False):
     return counts.to_dict()
 
 
+def add_author_timing_features(df):
+    parsed_date = pd.to_datetime(df["date"], errors="coerce", utc=True)
+    df["post_hour"] = parsed_date.dt.hour.fillna(-1).astype(int)
+    df["is_night_post"] = df["post_hour"].apply(lambda h: 1 if h in [0, 1, 2, 3, 4, 5] else 0)
+
+    timing = pd.DataFrame(
+        {
+            "row_index": np.arange(len(df)),
+            "author_hash": df["author_hash"].astype(str).values,
+            "parsed_date": parsed_date,
+        }
+    )
+    timing = timing.sort_values(
+        ["author_hash", "parsed_date", "row_index"],
+        na_position="last",
+    )
+    timing["time_since_last_post_sec"] = (
+        timing.groupby("author_hash")["parsed_date"].diff().dt.total_seconds()
+    )
+    timing["time_since_last_post_sec"] = timing["time_since_last_post_sec"].where(
+        timing["time_since_last_post_sec"] >= 0
+    )
+
+    valid_gaps = timing.dropna(subset=["time_since_last_post_sec"]).copy()
+    default_gap_sec = (
+        float(valid_gaps["time_since_last_post_sec"].median())
+        if len(valid_gaps) > 0
+        else 86400.0
+    )
+
+    row_gap = timing.set_index("row_index")["time_since_last_post_sec"].reindex(
+        np.arange(len(df))
+    )
+    df["time_since_last_post_sec"] = row_gap.fillna(default_gap_sec).astype(float)
+    df["time_since_last_post_log"] = np.log1p(
+        df["time_since_last_post_sec"].clip(lower=0)
+    )
+    df["is_rapid_repeat_post"] = (row_gap.fillna(np.inf) <= 120).astype(int)
+
+    if len(valid_gaps) == 0:
+        timing_stats = {
+            "author_median_gap_sec_map": {},
+            "author_gap_cv_map": {},
+            "author_rapid_post_ratio_map": {},
+            "default_time_since_last_post_sec": default_gap_sec,
+            "default_author_median_gap_sec": default_gap_sec,
+            "default_author_gap_cv": 1.0,
+            "default_author_rapid_post_ratio": 0.0,
+        }
+    else:
+        gap_summary = (
+            valid_gaps.groupby("author_hash")["time_since_last_post_sec"]
+            .agg(["median", "mean", "std", "count"])
+            .fillna(0.0)
+        )
+        rapid_ratio = (
+            valid_gaps.assign(
+                rapid_gap=(valid_gaps["time_since_last_post_sec"] <= 120).astype(float)
+            )
+            .groupby("author_hash")["rapid_gap"]
+            .mean()
+        )
+
+        raw_cv = gap_summary["std"] / gap_summary["mean"].clip(lower=1.0)
+        stable_cv = raw_cv[gap_summary["count"] >= 3]
+        default_author_gap_cv = float(stable_cv.median()) if len(stable_cv) > 0 else 1.0
+
+        gap_summary["author_gap_cv"] = raw_cv.where(
+            gap_summary["count"] >= 3,
+            default_author_gap_cv,
+        )
+        gap_summary["author_rapid_post_ratio"] = rapid_ratio.reindex(
+            gap_summary.index
+        ).fillna(0.0)
+
+        timing_stats = {
+            "author_median_gap_sec_map": gap_summary["median"].to_dict(),
+            "author_gap_cv_map": gap_summary["author_gap_cv"].to_dict(),
+            "author_rapid_post_ratio_map": gap_summary["author_rapid_post_ratio"].to_dict(),
+            "default_time_since_last_post_sec": default_gap_sec,
+            "default_author_median_gap_sec": float(gap_summary["median"].median()),
+            "default_author_gap_cv": default_author_gap_cv,
+            "default_author_rapid_post_ratio": 0.0,
+        }
+
+    df["author_median_gap_sec"] = df["author_hash"].map(
+        timing_stats["author_median_gap_sec_map"]
+    ).fillna(timing_stats["default_author_median_gap_sec"])
+    df["author_median_gap_log"] = np.log1p(df["author_median_gap_sec"].clip(lower=0))
+    df["author_gap_cv"] = df["author_hash"].map(
+        timing_stats["author_gap_cv_map"]
+    ).fillna(timing_stats["default_author_gap_cv"])
+    df["author_rapid_post_ratio"] = df["author_hash"].map(
+        timing_stats["author_rapid_post_ratio_map"]
+    ).fillna(timing_stats["default_author_rapid_post_ratio"])
+
+    return timing_stats
+
+
 def prepare_features(df):
     print("Feature engineering başlıyor...")
 
@@ -308,9 +417,7 @@ def prepare_features(df):
         df["exclamation_count"] + df["question_count"]
     ) / df["word_count"].clip(lower=1)
 
-    parsed_date = pd.to_datetime(df["date"], errors="coerce")
-    df["post_hour"] = parsed_date.dt.hour.fillna(-1).astype(int)
-    df["is_night_post"] = df["post_hour"].apply(lambda h: 1 if h in [0, 1, 2, 3, 4, 5] else 0)
+    timing_stats = add_author_timing_features(df)
 
     text_count_map = build_frequency_map(df["normalized_text"], normalize=False)
     author_count_map = build_frequency_map(df["author_hash"], normalize=False)
@@ -351,6 +458,7 @@ def prepare_features(df):
         "default_author_post_frequency": float(np.median(list(author_count_map.values()))) if author_count_map else 1.0,
         "default_frequency": 0.0,
     }
+    feature_stats.update(timing_stats)
 
     return df, feature_stats
 
@@ -392,7 +500,7 @@ def build_matrix(df, device):
 
 
 def train_autoencoder(X, device):
-    X_tensor = torch.FloatTensor(X).to(device)
+    X_tensor = torch.from_numpy(X).float()
 
     dataset = TensorDataset(X_tensor, X_tensor)
     dataloader = DataLoader(dataset, batch_size=BATCH_SIZE_TRAIN, shuffle=True)
@@ -414,6 +522,7 @@ def train_autoencoder(X, device):
         total_loss = 0.0
 
         for batch_x, _ in dataloader:
+            batch_x = batch_x.to(device)
             optimizer.zero_grad()
             reconstructed = model(batch_x)
             loss = criterion(reconstructed, batch_x)
@@ -442,13 +551,12 @@ def calculate_reconstruction_errors(model, X, device):
     print("Reconstruction error hesaplanıyor...")
 
     model.eval()
-    X_tensor = torch.FloatTensor(X).to(device)
 
     errors = []
 
     with torch.no_grad():
         for start in range(0, len(X), BATCH_SIZE_TRAIN):
-            batch = X_tensor[start:start + BATCH_SIZE_TRAIN]
+            batch = torch.from_numpy(X[start:start + BATCH_SIZE_TRAIN]).float().to(device)
             reconstructed = model(batch)
             mse = torch.mean((reconstructed - batch) ** 2, dim=1)
             errors.extend(mse.detach().cpu().numpy().tolist())
@@ -456,7 +564,70 @@ def calculate_reconstruction_errors(model, X, device):
     return np.array(errors, dtype=np.float32)
 
 
-def save_artifacts(model, count_encoder, num_scaler, feature_stats, errors, input_dim):
+def extract_latent_vectors(model, X, device):
+    print("Latent uzay vektorleri cikariliyor...")
+
+    model.eval()
+    latents = []
+
+    with torch.no_grad():
+        for start in range(0, len(X), BATCH_SIZE_TRAIN):
+            batch = torch.from_numpy(X[start:start + BATCH_SIZE_TRAIN]).float().to(device)
+            z = model.encoder(batch)
+            latents.append(z.detach().cpu().numpy())
+
+    return np.vstack(latents).astype(np.float32)
+
+
+def build_score_calibration(values, min_key="score_min", max_key="score_max"):
+    return {
+        min_key: float(np.min(values)),
+        max_key: float(np.max(values)),
+        "q50": float(np.quantile(values, 0.50)),
+        "q75": float(np.quantile(values, 0.75)),
+        "q90": float(np.quantile(values, 0.90)),
+        "q95": float(np.quantile(values, 0.95)),
+        "q97": float(np.quantile(values, 0.97)),
+        "q99": float(np.quantile(values, 0.99)),
+    }
+
+
+def train_latent_isolation_forest(latents):
+    print("Latent Isolation Forest egitiliyor...")
+
+    latent_scaler = StandardScaler()
+    scaled_latents = latent_scaler.fit_transform(latents)
+
+    latent_if = IsolationForest(
+        n_estimators=220,
+        max_samples=min(20000, len(scaled_latents)),
+        contamination=LATENT_IF_CONTAMINATION,
+        random_state=RANDOM_STATE,
+        n_jobs=-1,
+    )
+    latent_if.fit(scaled_latents)
+
+    latent_raw_scores = -latent_if.score_samples(scaled_latents)
+    latent_calibration = build_score_calibration(
+        latent_raw_scores,
+        min_key="raw_score_min",
+        max_key="raw_score_max",
+    )
+
+    return latent_if, latent_scaler, latent_raw_scores, latent_calibration
+
+
+def save_artifacts(
+    model,
+    count_encoder,
+    num_scaler,
+    feature_stats,
+    errors,
+    input_dim,
+    latent_if=None,
+    latent_scaler=None,
+    latent_calibration=None,
+):
     print("Model ve kalibrasyon dosyaları kaydediliyor...")
 
     torch.save(model.state_dict(), MODEL_PATH)
@@ -464,19 +635,20 @@ def save_artifacts(model, count_encoder, num_scaler, feature_stats, errors, inpu
     joblib.dump(num_scaler, NUM_SCALER_PATH)
     joblib.dump(feature_stats, FEATURE_STATS_PATH)
 
-    calibration = {
-        "error_min": float(np.min(errors)),
-        "error_max": float(np.max(errors)),
-        "q50": float(np.quantile(errors, 0.50)),
-        "q75": float(np.quantile(errors, 0.75)),
-        "q90": float(np.quantile(errors, 0.90)),
-        "q95": float(np.quantile(errors, 0.95)),
-        "q97": float(np.quantile(errors, 0.97)),
-        "q99": float(np.quantile(errors, 0.99)),
-    }
+    calibration = build_score_calibration(
+        errors,
+        min_key="error_min",
+        max_key="error_max",
+    )
 
     with open(CALIBRATION_PATH, "w", encoding="utf-8") as f:
         json.dump(calibration, f, ensure_ascii=False, indent=2)
+
+    if latent_if is not None and latent_scaler is not None and latent_calibration is not None:
+        joblib.dump(latent_if, LATENT_ISOLATION_FOREST_PATH)
+        joblib.dump(latent_scaler, LATENT_SCALER_PATH)
+        with open(LATENT_CALIBRATION_PATH, "w", encoding="utf-8") as f:
+            json.dump(latent_calibration, f, ensure_ascii=False, indent=2)
 
     config = {
         "embedding_model_name": EMBEDDING_MODEL_NAME,
@@ -487,7 +659,10 @@ def save_artifacts(model, count_encoder, num_scaler, feature_stats, errors, inpu
         "epochs": EPOCHS,
         "model_type": "multilingual_sentence_transformer_autoencoder",
         "uses_structural_risk": True,
-        "uses_network_features": True,
+        "uses_author_timing_features": True,
+        "uses_latent_isolation_forest": latent_if is not None,
+        "latent_if_contamination": LATENT_IF_CONTAMINATION,
+        "latent_dim": 20,
     }
 
     with open(MODEL_CONFIG_PATH, "w", encoding="utf-8") as f:
@@ -500,6 +675,10 @@ def save_artifacts(model, count_encoder, num_scaler, feature_stats, errors, inpu
     print(f"- {FEATURE_STATS_PATH}")
     print(f"- {CALIBRATION_PATH}")
     print(f"- {MODEL_CONFIG_PATH}")
+    if latent_if is not None:
+        print(f"- {LATENT_ISOLATION_FOREST_PATH}")
+        print(f"- {LATENT_SCALER_PATH}")
+        print(f"- {LATENT_CALIBRATION_PATH}")
 
 
 def main():
@@ -512,6 +691,8 @@ def main():
     model = train_autoencoder(X, device)
 
     errors = calculate_reconstruction_errors(model, X, device)
+    latents = extract_latent_vectors(model, X, device)
+    latent_if, latent_scaler, latent_raw_scores, latent_calibration = train_latent_isolation_forest(latents)
 
     print("Error dağılımı:")
     print(f"min: {np.min(errors):.8f}")
@@ -521,6 +702,12 @@ def main():
     print(f"q95: {np.quantile(errors, 0.95):.8f}")
     print(f"q99: {np.quantile(errors, 0.99):.8f}")
     print(f"max: {np.max(errors):.8f}")
+    print("Latent IF raw score dagilimi:")
+    print(f"min: {np.min(latent_raw_scores):.8f}")
+    print(f"q50: {np.quantile(latent_raw_scores, 0.50):.8f}")
+    print(f"q90: {np.quantile(latent_raw_scores, 0.90):.8f}")
+    print(f"q99: {np.quantile(latent_raw_scores, 0.99):.8f}")
+    print(f"max: {np.max(latent_raw_scores):.8f}")
 
     save_artifacts(
         model=model,
@@ -529,6 +716,9 @@ def main():
         feature_stats=feature_stats,
         errors=errors,
         input_dim=X.shape[1],
+        latent_if=latent_if,
+        latent_scaler=latent_scaler,
+        latent_calibration=latent_calibration,
     )
 
     print("Multilingual unsupervised anomaly modeli hazır.")

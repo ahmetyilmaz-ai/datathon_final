@@ -20,6 +20,9 @@ NUM_SCALER_PATH = "multilingual_num_scaler.pkl"
 CALIBRATION_PATH = "multilingual_score_calibration.json"
 MODEL_CONFIG_PATH = "multilingual_model_config.json"
 FEATURE_STATS_PATH = "multilingual_feature_stats.pkl"
+LATENT_ISOLATION_FOREST_PATH = "multilingual_latent_isolation_forest.pkl"
+LATENT_SCALER_PATH = "multilingual_latent_scaler.pkl"
+LATENT_CALIBRATION_PATH = "multilingual_latent_calibration.json"
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -30,6 +33,9 @@ num_scaler = None
 calibration = None
 model_config = None
 feature_stats = None
+latent_isolation_forest = None
+latent_scaler = None
+latent_calibration = None
 
 
 class AnomalyAutoencoder(nn.Module):
@@ -80,6 +86,9 @@ def load_artifacts():
     global calibration
     global model_config
     global feature_stats
+    global latent_isolation_forest
+    global latent_scaler
+    global latent_calibration
 
     required_files = [
         MODEL_PATH,
@@ -109,6 +118,23 @@ def load_artifacts():
 
     if feature_stats is None:
         feature_stats = joblib.load(FEATURE_STATS_PATH)
+
+    latent_files = [
+        LATENT_ISOLATION_FOREST_PATH,
+        LATENT_SCALER_PATH,
+        LATENT_CALIBRATION_PATH,
+    ]
+    latent_available = all(os.path.exists(path) for path in latent_files)
+
+    if latent_available and latent_isolation_forest is None:
+        latent_isolation_forest = joblib.load(LATENT_ISOLATION_FOREST_PATH)
+
+    if latent_available and latent_scaler is None:
+        latent_scaler = joblib.load(LATENT_SCALER_PATH)
+
+    if latent_available and latent_calibration is None:
+        with open(LATENT_CALIBRATION_PATH, "r", encoding="utf-8") as f:
+            latent_calibration = json.load(f)
 
     if embedding_model is None:
         embedding_model = SentenceTransformer(
@@ -204,6 +230,68 @@ def map_with_default(series, mapping, default_value):
     return series.map(mapping).fillna(default_value)
 
 
+def add_author_timing_features(df):
+    parsed_date = pd.to_datetime(df["date"], errors="coerce", utc=True)
+    df["post_hour"] = parsed_date.dt.hour.fillna(-1).astype(int)
+    df["is_night_post"] = df["post_hour"].apply(lambda h: 1 if h in [0, 1, 2, 3, 4, 5] else 0)
+
+    timing = pd.DataFrame(
+        {
+            "row_index": np.arange(len(df)),
+            "author_hash": df["author_hash"].astype(str).values,
+            "parsed_date": parsed_date,
+        }
+    )
+    timing = timing.sort_values(
+        ["author_hash", "parsed_date", "row_index"],
+        na_position="last",
+    )
+    timing["time_since_last_post_sec"] = (
+        timing.groupby("author_hash")["parsed_date"].diff().dt.total_seconds()
+    )
+    timing["time_since_last_post_sec"] = timing["time_since_last_post_sec"].where(
+        timing["time_since_last_post_sec"] >= 0
+    )
+
+    row_gap = timing.set_index("row_index")["time_since_last_post_sec"].reindex(
+        np.arange(len(df))
+    )
+    default_gap_sec = feature_stats.get("default_time_since_last_post_sec", 86400.0)
+
+    author_median_gap_sec = map_with_default(
+        df["author_hash"],
+        feature_stats.get("author_median_gap_sec_map", {}),
+        feature_stats.get("default_author_median_gap_sec", default_gap_sec),
+    )
+
+    df["time_since_last_post_sec"] = row_gap.fillna(author_median_gap_sec).fillna(
+        default_gap_sec
+    )
+    df["time_since_last_post_log"] = np.log1p(
+        pd.to_numeric(df["time_since_last_post_sec"], errors="coerce")
+        .fillna(default_gap_sec)
+        .clip(lower=0)
+    )
+    df["is_rapid_repeat_post"] = (row_gap.fillna(np.inf) <= 120).astype(int)
+
+    df["author_median_gap_sec"] = author_median_gap_sec
+    df["author_median_gap_log"] = np.log1p(
+        pd.to_numeric(df["author_median_gap_sec"], errors="coerce")
+        .fillna(default_gap_sec)
+        .clip(lower=0)
+    )
+    df["author_gap_cv"] = map_with_default(
+        df["author_hash"],
+        feature_stats.get("author_gap_cv_map", {}),
+        feature_stats.get("default_author_gap_cv", 1.0),
+    )
+    df["author_rapid_post_ratio"] = map_with_default(
+        df["author_hash"],
+        feature_stats.get("author_rapid_post_ratio_map", {}),
+        feature_stats.get("default_author_rapid_post_ratio", 0.0),
+    )
+
+
 def prepare_features(df):
     df = df.copy()
 
@@ -261,9 +349,7 @@ def prepare_features(df):
         df["exclamation_count"] + df["question_count"]
     ) / df["word_count"].clip(lower=1)
 
-    parsed_date = pd.to_datetime(df["date"], errors="coerce")
-    df["post_hour"] = parsed_date.dt.hour.fillna(-1).astype(int)
-    df["is_night_post"] = df["post_hour"].apply(lambda h: 1 if h in [0, 1, 2, 3, 4, 5] else 0)
+    add_author_timing_features(df)
 
     text_count_map = feature_stats.get("text_count_map", {})
     author_count_map = feature_stats.get("author_count_map", {})
@@ -383,6 +469,53 @@ def reconstruction_error_to_anomaly_score(error):
     return float(np.clip(score, 0.0, 1.0)), bucket
 
 
+def latent_raw_score_to_anomaly_score(raw_score):
+    q50 = latent_calibration["q50"]
+    q75 = latent_calibration["q75"]
+    q90 = latent_calibration["q90"]
+    q95 = latent_calibration["q95"]
+    q99 = latent_calibration["q99"]
+    score_min = latent_calibration["raw_score_min"]
+
+    if raw_score <= q50:
+        score = 0.05 + 0.20 * ((raw_score - score_min) / max(q50 - score_min, 1e-9))
+        bucket = "latent q00-q50 / normal latent bolge"
+    elif raw_score <= q75:
+        score = 0.25 + 0.15 * ((raw_score - q50) / max(q75 - q50, 1e-9))
+        bucket = "latent q50-q75 / dusuk latent sira disilik"
+    elif raw_score <= q90:
+        score = 0.40 + 0.25 * ((raw_score - q75) / max(q90 - q75, 1e-9))
+        bucket = "latent q75-q90 / orta latent sira disilik"
+    elif raw_score <= q95:
+        score = 0.65 + 0.15 * ((raw_score - q90) / max(q95 - q90, 1e-9))
+        bucket = "latent q90-q95 / yuksek latent sira disilik"
+    elif raw_score <= q99:
+        score = 0.80 + 0.15 * ((raw_score - q95) / max(q99 - q95, 1e-9))
+        bucket = "latent q95-q99 / cok yuksek latent sira disilik"
+    else:
+        score = 0.97
+        bucket = "latent q99+ / ekstrem latent anomali"
+
+    return float(np.clip(score, 0.0, 1.0)), bucket
+
+
+def has_latent_isolation_forest():
+    return (
+        latent_isolation_forest is not None
+        and latent_scaler is not None
+        and latent_calibration is not None
+    )
+
+
+def combine_model_scores(reconstruction_anomaly_score, latent_if_anomaly_score):
+    if latent_if_anomaly_score is None or not np.isfinite(latent_if_anomaly_score):
+        return float(reconstruction_anomaly_score)
+
+    blended = 0.65 * reconstruction_anomaly_score + 0.35 * latent_if_anomaly_score
+    latent_floor = latent_if_anomaly_score * 0.80
+    return float(np.clip(max(blended, latent_floor), 0.0, 1.0))
+
+
 def calculate_structural_risk(row):
     """
     Dil bağımlı keyword listesine yaslanmadan, yapısal manipülasyon sinyali üretir.
@@ -404,6 +537,16 @@ def calculate_structural_risk(row):
     punctuation_intensity = float(row.get("punctuation_intensity", 0) or 0)
     text_duplicate_count = float(row.get("text_duplicate_count", 1) or 1)
     author_post_frequency = float(row.get("author_post_frequency", 1) or 1)
+    time_since_value = row.get("time_since_last_post_sec", np.inf)
+    time_since_last_post_sec = (
+        float(time_since_value)
+        if pd.notna(time_since_value)
+        else np.inf
+    )
+    is_rapid_repeat_post = float(row.get("is_rapid_repeat_post", 0) or 0)
+    author_median_gap_sec = float(row.get("author_median_gap_sec", np.inf) or np.inf)
+    author_gap_cv = float(row.get("author_gap_cv", 1.0) or 1.0)
+    author_rapid_post_ratio = float(row.get("author_rapid_post_ratio", 0.0) or 0.0)
 
     risk = 0.0
     reasons = []
@@ -461,6 +604,27 @@ def calculate_structural_risk(row):
         risk += min(0.18, 0.06 + np.log1p(author_post_frequency) / 30)
         reasons.append(f"Author paylaşım frekansı yüksek: {int(author_post_frequency)}.")
 
+    if is_rapid_repeat_post >= 1:
+        risk += 0.16
+        reasons.append(
+            f"Author zamanlama sinyali hizli: onceki gonderiden {int(time_since_last_post_sec)} sn sonra."
+        )
+
+    if author_rapid_post_ratio >= 0.25 and author_post_frequency >= 5:
+        risk += 0.12
+        reasons.append(
+            f"Author gecmisinde hizli paylasim orani yuksek: %{author_rapid_post_ratio * 100:.1f}."
+        )
+
+    if (
+        author_gap_cv <= 0.08
+        and author_post_frequency >= 10
+        and np.isfinite(author_median_gap_sec)
+        and author_median_gap_sec <= 600
+    ):
+        risk += 0.10
+        reasons.append("Author paylasim araliklari fazla duzenli gorunuyor.")
+
     if link_density >= 0.10 or mention_density >= 0.15:
         risk += 0.10
         reasons.append("Metin kısa olmasına rağmen yönlendirme yoğunluğu yüksek.")
@@ -477,19 +641,63 @@ def combine_scores(model_anomaly_score, structural_risk_score):
 
 
 def calculate_reconstruction_errors(X, batch_size=512):
-    X_tensor = torch.FloatTensor(X).to(device)
     errors = []
 
     autoencoder.eval()
 
     with torch.no_grad():
         for start in range(0, len(X), batch_size):
-            batch = X_tensor[start:start + batch_size]
+            batch = torch.from_numpy(X[start:start + batch_size]).float().to(device)
             reconstructed = autoencoder(batch)
             mse = torch.mean((reconstructed - batch) ** 2, dim=1)
             errors.extend(mse.detach().cpu().numpy().tolist())
 
     return np.array(errors, dtype=np.float32)
+
+
+def extract_latent_vectors(X, batch_size=512):
+    latents = []
+
+    autoencoder.eval()
+
+    with torch.no_grad():
+        for start in range(0, len(X), batch_size):
+            batch = torch.from_numpy(X[start:start + batch_size]).float().to(device)
+            z = autoencoder.encoder(batch)
+            latents.append(z.detach().cpu().numpy())
+
+    return np.vstack(latents).astype(np.float32)
+
+
+def calculate_latent_if_scores(X):
+    if not has_latent_isolation_forest():
+        raw_scores = np.full(len(X), np.nan, dtype=np.float32)
+        anomaly_scores = np.full(len(X), np.nan, dtype=np.float32)
+        buckets = ["latent-if unavailable"] * len(X)
+        return raw_scores, anomaly_scores, buckets
+
+    try:
+        latents = extract_latent_vectors(X)
+        scaled_latents = latent_scaler.transform(latents)
+        raw_scores = -latent_isolation_forest.score_samples(scaled_latents)
+    except Exception as exc:
+        raw_scores = np.full(len(X), np.nan, dtype=np.float32)
+        anomaly_scores = np.full(len(X), np.nan, dtype=np.float32)
+        buckets = [f"latent-if unavailable: {exc}"] * len(X)
+        return raw_scores, anomaly_scores, buckets
+
+    anomaly_scores = []
+    buckets = []
+    for raw_score in raw_scores:
+        score, bucket = latent_raw_score_to_anomaly_score(float(raw_score))
+        anomaly_scores.append(score)
+        buckets.append(bucket)
+
+    return (
+        np.array(raw_scores, dtype=np.float32),
+        np.array(anomaly_scores, dtype=np.float32),
+        buckets,
+    )
 
 
 def decision_from_risk(risk_pct):
@@ -500,13 +708,31 @@ def decision_from_risk(risk_pct):
     return "Düşük Risk", "[ GUVENLI ] ORGANIK ICERIK"
 
 
-def explain_content(row, reconstruction_error, model_anomaly_score, structural_risk_score, final_anomaly_score, calibration_bucket):
+def explain_content(
+    row,
+    reconstruction_error,
+    model_anomaly_score,
+    structural_risk_score,
+    final_anomaly_score,
+    calibration_bucket,
+    reconstruction_anomaly_score=None,
+    latent_if_anomaly_score=None,
+    latent_if_bucket=None,
+):
     reasons = []
 
     if len(str(row.get("original_text", "") or "").strip()) < 5:
         reasons.append("Metin çok kısa veya boş.")
 
     structural_risk, structural_reasons = calculate_structural_risk(row)
+
+    signal_summary = []
+    if reconstruction_anomaly_score is not None:
+        signal_summary.append(f"autoencoder={float(reconstruction_anomaly_score):.3f}")
+    if latent_if_anomaly_score is not None and np.isfinite(latent_if_anomaly_score):
+        signal_summary.append(f"latent_if={float(latent_if_anomaly_score):.3f}")
+    signal_summary.append(f"structural={float(structural_risk_score):.3f}")
+    reasons.append("Ana skor bilesenleri: " + ", ".join(signal_summary) + ".")
 
     reasons.extend(structural_reasons)
 
@@ -518,6 +744,11 @@ def explain_content(row, reconstruction_error, model_anomaly_score, structural_r
         reasons.append("Final risk skoru bu içeriği eğitim dağılımına yakın buldu.")
 
     reasons.append(f"Model anomaly score: {model_anomaly_score:.4f}")
+    if reconstruction_anomaly_score is not None:
+        reasons.append(f"Reconstruction anomaly score: {float(reconstruction_anomaly_score):.4f}")
+    if latent_if_anomaly_score is not None and np.isfinite(latent_if_anomaly_score):
+        reasons.append(f"Latent Isolation Forest score: {float(latent_if_anomaly_score):.4f}")
+        reasons.append(f"Latent bucket: {latent_if_bucket}")
     reasons.append(f"Structural risk score: {structural_risk_score:.4f}")
     reasons.append(f"Calibration bucket: {calibration_bucket}")
     reasons.append(f"Reconstruction error: {reconstruction_error:.8f}")
@@ -537,14 +768,20 @@ def score_dataframe(df, include_reasons=False, embedding_batch_size=64):
     featured = prepare_features(df)
     X = build_matrix(featured, embedding_batch_size=embedding_batch_size)
     reconstruction_errors = calculate_reconstruction_errors(X)
+    latent_raw_scores, latent_if_scores, latent_if_buckets = calculate_latent_if_scores(X)
 
-    model_scores = []
+    reconstruction_scores = []
     buckets = []
 
     for err in reconstruction_errors:
         score, bucket = reconstruction_error_to_anomaly_score(float(err))
-        model_scores.append(score)
+        reconstruction_scores.append(score)
         buckets.append(bucket)
+
+    model_scores = [
+        combine_model_scores(reconstruction_score, latent_if_score)
+        for reconstruction_score, latent_if_score in zip(reconstruction_scores, latent_if_scores)
+    ]
 
     structural_scores = []
     structural_reasons_all = []
@@ -562,6 +799,10 @@ def score_dataframe(df, include_reasons=False, embedding_batch_size=64):
     result = df.copy()
 
     result["reconstruction_error"] = reconstruction_errors
+    result["reconstruction_anomaly_score"] = np.array(reconstruction_scores)
+    result["latent_if_raw_score"] = latent_raw_scores
+    result["latent_if_anomaly_score"] = latent_if_scores
+    result["latent_if_bucket"] = latent_if_buckets
     result["model_anomaly_score"] = np.array(model_scores)
     result["structural_risk_score"] = np.array(structural_scores)
     result["final_anomaly_score"] = np.array(final_scores)
@@ -593,6 +834,11 @@ def score_dataframe(df, include_reasons=False, embedding_batch_size=64):
         "non_alpha_ratio",
         "text_duplicate_count",
         "author_post_frequency",
+        "time_since_last_post_sec",
+        "is_rapid_repeat_post",
+        "author_median_gap_sec",
+        "author_gap_cv",
+        "author_rapid_post_ratio",
     ]
 
     for col in feature_cols:
@@ -609,6 +855,9 @@ def score_dataframe(df, include_reasons=False, embedding_batch_size=64):
                 structural_risk_score=float(structural_scores[i]),
                 final_anomaly_score=float(final_scores[i]),
                 calibration_bucket=buckets[i],
+                reconstruction_anomaly_score=float(reconstruction_scores[i]),
+                latent_if_anomaly_score=float(latent_if_scores[i]),
+                latent_if_bucket=latent_if_buckets[i],
             )
             all_reasons.append(" | ".join(reasons))
 
@@ -633,10 +882,22 @@ def evaluate_content(content_dict):
             "nedenler": str(row.get("risk_reasons", "")).split(" | "),
             "teknik_ozet": {
                 "device": str(device),
-                "model_type": "Multilingual SentenceTransformer + Autoencoder + Structural Risk",
+                "model_type": (
+                    "Multilingual SentenceTransformer + Autoencoder + Latent IF + Structural Risk"
+                    if has_latent_isolation_forest()
+                    else "Multilingual SentenceTransformer + Autoencoder + Structural Risk"
+                ),
                 "embedding_model": model_config["embedding_model_name"],
                 "reconstruction_error": round(float(row["reconstruction_error"]), 8),
                 "calibration_bucket": row["calibration_bucket"],
+                "reconstruction_anomaly_score": round(float(row["reconstruction_anomaly_score"]), 4),
+                "latent_if_enabled": bool(has_latent_isolation_forest()),
+                "latent_if_anomaly_score": (
+                    round(float(row["latent_if_anomaly_score"]), 4)
+                    if np.isfinite(float(row["latent_if_anomaly_score"]))
+                    else None
+                ),
+                "latent_if_bucket": row.get("latent_if_bucket"),
                 "model_anomaly_score": round(float(row["model_anomaly_score"]), 4),
                 "structural_risk_score": round(float(row["structural_risk_score"]), 4),
                 "final_anomaly_score": round(float(row["final_anomaly_score"]), 4),
@@ -648,6 +909,9 @@ def evaluate_content(content_dict):
                 "unique_word_ratio": round(float(row.get("unique_word_ratio", 0)), 4),
                 "text_duplicate_count": int(row.get("text_duplicate_count", 1)),
                 "author_post_frequency": int(row.get("author_post_frequency", 1)),
+                "time_since_last_post_sec": round(float(row.get("time_since_last_post_sec", 0)), 2),
+                "is_rapid_repeat_post": int(row.get("is_rapid_repeat_post", 0)),
+                "author_rapid_post_ratio": round(float(row.get("author_rapid_post_ratio", 0)), 4),
             },
         }
 
